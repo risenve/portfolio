@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Сжатие видео</title>
+<meta name="robots" content="noindex">
+<style>
+:root{
+  --stage:#000; --panel:#2A2A2E; --folder:#232326; --fg:#C9CAD1; --muted:#8C8D96;
+  --ctl:#3A3A3F; --ctl-hi:#45454B; --knob:#B8B9C1; --btn:#ADAFB8; --btn-fg:#1C1C1F; --accent:#91E2FF;
+  --mono:"SF Mono","JetBrains Mono","Roboto Mono",ui-monospace,Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--stage);color:var(--fg);font:12px/1.4 var(--mono);overflow:hidden}
+.stage{position:fixed;inset:0;right:324px;display:flex;align-items:center;justify-content:center;padding:28px}
+.drop{position:relative;width:100%;height:100%;max-width:1100px;border:1px dashed #3a3a3f;border-radius:8px;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:border-color .15s,background .15s}
+.drop:hover,.drop.over{border-color:var(--muted);background:#0b0b0c}
+.drop.has{border-color:transparent;cursor:default}
+.drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.drop.has input{display:none}
+.hint{color:var(--muted);text-align:center;display:grid;gap:6px;pointer-events:none}
+.hint b{color:var(--fg);font-weight:400;font-size:13px}
+.drop.has .hint{display:none}
+video{display:none;max-width:100%;max-height:100%;border-radius:4px;background:#000}
+.drop.has video{display:block}
+.pane{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));right:12px;bottom:12px;width:300px;overflow-y:auto;background:var(--panel);border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.5);padding:4px 0 6px;scrollbar-width:thin;align-self:start;height:max-content;max-height:calc(100% - 24px)}
+.fh{display:flex;align-items:center;justify-content:space-between;width:100%;background:none;border:0;color:var(--fg);font:inherit;font-size:12.5px;padding:7px 10px;cursor:pointer;text-align:left}
+.fh::after{content:"";width:6px;height:10px;border-radius:3px;border:1.5px solid var(--muted);opacity:.8}
+.fold.closed .fh::after{height:6px}
+.fb{background:var(--folder);padding:3px 0;display:grid}
+.fold.closed .fb{display:none}
+.r{display:grid;grid-template-columns:96px minmax(0,1fr);align-items:center;gap:8px;padding:3px 8px 3px 10px;min-height:26px}
+.r>span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r>em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r.full{grid-template-columns:1fr}
+.sl{display:grid;grid-template-columns:minmax(0,1fr) 52px;gap:6px;align-items:center}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:16px;background:transparent;margin:0;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:2px;background:var(--ctl-hi);border-radius:2px}
+input[type=range]::-moz-range-track{height:2px;background:var(--ctl-hi);border-radius:2px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:14px;border-radius:3px;background:var(--knob);margin-top:-6px;border:0}
+input[type=range]::-moz-range-thumb{width:12px;height:14px;border-radius:3px;background:var(--knob);border:0}
+input[type=number],select{font:inherit;color:var(--fg);background:var(--ctl);border:0;border-radius:3px;height:22px;width:100%;padding:0 6px}
+input[type=number]{text-align:right;-moz-appearance:textfield}
+input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none}
+input::placeholder{color:#66676f}
+select{background:var(--btn);color:var(--btn-fg);font-weight:600;cursor:pointer;-webkit-appearance:none;appearance:none;
+  background-image:linear-gradient(45deg,transparent 50%,var(--btn-fg) 50%),linear-gradient(135deg,var(--btn-fg) 50%,transparent 50%);
+  background-position:calc(100% - 12px) 9px,calc(100% - 8px) 9px;background-size:4px 4px;background-repeat:no-repeat;padding-right:22px}
+button.b{font:inherit;font-weight:600;color:var(--btn-fg);background:var(--btn);border:0;border-radius:3px;height:22px;padding:0 8px;cursor:pointer;width:100%}
+button.b.main{background:var(--accent)}
+button.b:hover:not(:disabled),select:hover{filter:brightness(1.08)}
+button.b:active{filter:brightness(.92)}
+button.b:disabled{opacity:.35;cursor:not-allowed}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
+.grid button.b{background:var(--ctl);color:var(--fg);font-weight:400}
+.grid button.b[aria-pressed="true"]{background:var(--btn);color:var(--btn-fg);font-weight:600}
+.bar{height:2px;background:var(--ctl-hi);border-radius:2px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--knob);transition:width .4s}
+.bar.after i{background:var(--accent)}
+.prog{height:2px;background:var(--ctl-hi);border-radius:2px;overflow:hidden}
+.prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s}
+.meta{color:var(--muted);padding:3px 10px 5px;font-size:11px}
+.err{color:#ff8f7a}
+[hidden]{display:none!important}
+:focus-visible{outline:1px solid var(--accent);outline-offset:1px}
+.toast{position:fixed;left:calc((100% - 324px)/2);bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--panel);padding:7px 12px;border-radius:6px;opacity:0;transition:opacity .2s;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+.toast.show{opacity:1}
+@media (max-width:760px){
+  body{overflow:auto}
+  .stage{right:0;bottom:auto;height:42vh;padding:12px}
+  .pane{top:42vh;left:0;right:0;bottom:0;width:auto;height:auto;max-height:none;border-radius:10px 10px 0 0;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}
+  .toast{left:50%}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="drop" id="drop">
+    <input type="file" id="file" accept="video/*,.mov,.mp4,.mkv,.webm" aria-label="Выбрать видео">
+    <div class="hint"><b>Перетащи видео</b><span>или нажми, чтобы выбрать</span></div>
+    <video id="preview" controls playsinline></video>
+  </div>
+</div>
+
+<div class="pane">
+  <div class="fold"><button class="fh" aria-expanded="true">Файл</button><div class="fb">
+    <div class="r"><span>файл</span><button class="b" id="pickBtn">Загрузить</button></div>
+    <div class="r"><span>имя</span><em id="fName">—</em></div>
+    <div class="r"><span>кадр</span><em id="fDims">—</em></div>
+    <div class="r"><span>длительность</span><em id="fDur">—</em></div>
+  </div></div>
+
+  <div class="fold"><button class="fh" aria-expanded="true">Режим</button><div class="fb">
+    <div class="r full"><div class="grid" id="presets"></div></div>
+    <div class="r"><span>ширина</span><select id="width">
+      <option value="0">оригинал</option><option value="2560">2560</option><option value="1920">1920</option>
+      <option value="1280">1280</option><option value="960">960</option></select></div>
+    <div class="r"><span>кадры/с</span><select id="fps">
+      <option value="0">оригинал</option><option value="60">60</option><option value="30">30</option><option value="24">24</option></select></div>
+    <div class="r"><span>битрейт</span><div class="sl"><input type="range" id="kbpsR" min="0.2" max="12" step="0.1" aria-label="Битрейт, Мбит/с"><input type="number" id="kbps" min="0.2" max="40" step="0.1" aria-label="Битрейт, Мбит/с"></div></div>
+    <div class="r"><span>размер, МБ</span><input type="number" id="target" min="1" step="1" placeholder="авто" aria-label="Целевой размер, МБ"></div>
+  </div></div>
+
+  <div class="fold"><button class="fh" aria-expanded="true">Размер</button><div class="fb">
+    <div class="r"><span>было</span><em id="sizeBefore">—</em></div>
+    <div class="r full"><div class="bar"><i id="barBefore"></i></div></div>
+    <div class="r"><span>станет</span><em id="sizeAfter">—</em></div>
+    <div class="r full"><div class="bar after"><i id="barAfter"></i></div></div>
+    <div class="meta" id="outMeta"></div>
+  </div></div>
+
+  <div class="fold"><button class="fh" aria-expanded="true">Экспорт</button><div class="fb">
+    <div class="r"><span>сжатие</span><button class="b main" id="go" disabled>Сжать</button></div>
+    <div id="progWrap" hidden>
+      <div class="r full"><div class="prog"><i id="pfill"></i></div></div>
+      <div class="r"><span id="pPct">0%</span><em id="pTime">подготовка</em></div>
+      <div class="r"><span></span><button class="b" id="cancel">Отменить</button></div>
+    </div>
+    <div id="done" hidden>
+      <div class="r"><span>результат</span><em id="resInfo"></em></div>
+      <div class="r"><span>файл</span><button class="b" id="save">Скачать MP4</button></div>
+    </div>
+    <div class="meta" id="note"></div>
+  </div></div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module">
+{
+const $ = id => document.getElementById(id);
+const PRESETS = [
+  {id:'strong',  name:'сильно',   width:1280, fps:30, mbps:0.6},
+  {id:'balance', name:'баланс',   width:1920, fps:30, mbps:1.2},
+  {id:'quality', name:'качество', width:1920, fps:30, mbps:3.5},
+];
+const AUDIO_BPS = 128000;
+let file = null, duration = 0, srcW = 0, srcH = 0, srcFps = 0, hasAudio = false, audioCodec = null;
+let conversion = null, outBlob = null, outName = '', previewUrl = null, MB = null;
+
+const fmt = b => b >= 1e9 ? (b/1e9).toFixed(2) + ' ГБ' : b >= 1e6 ? (b/1e6).toFixed(b < 1e7 ? 1 : 0) + ' МБ' : Math.max(1, Math.round(b/1e3)) + ' КБ';
+const fmtT = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s/60), r = s % 60; return m ? `${m}:${String(r).padStart(2,'0')}` : `0:${String(r).padStart(2,'0')}`; };
+let tt; const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 2400); };
+const note = (m, err) => { $('note').textContent = m || ''; $('note').classList.toggle('err', !!err); };
+
+document.querySelectorAll('.fh').forEach(h => h.addEventListener('click', () => {
+  const f = h.parentElement; f.classList.toggle('closed'); h.setAttribute('aria-expanded', String(!f.classList.contains('closed')));
+}));
+
+$('presets').innerHTML = PRESETS.map(p => `<button class="b" type="button" data-id="${p.id}">${p.name}</button>`).join('');
+$('presets').addEventListener('click', e => { const b = e.target.closest('button'); if (b) applyPreset(b.dataset.id); });
+function mark(id) { for (const b of $('presets').children) b.setAttribute('aria-pressed', String(b.dataset.id === id)); }
+function applyPreset(id) {
+  const p = PRESETS.find(x => x.id === id); mark(id);
+  $('width').value = String(p.width); $('fps').value = String(p.fps); setKbps(p.mbps); $('target').value = '';
+  estimate();
+}
+function setKbps(v) { $('kbps').value = v; $('kbpsR').value = Math.min(12, v); }
+$('width').addEventListener('change', () => { mark(null); estimate(); });
+$('fps').addEventListener('change', () => { mark(null); estimate(); });
+$('kbpsR').addEventListener('input', () => { mark(null); $('kbps').value = $('kbpsR').value; $('target').value = ''; estimate(); });
+$('kbps').addEventListener('input', () => { mark(null); $('kbpsR').value = Math.min(12, +$('kbps').value || 0.2); $('target').value = ''; estimate(); });
+$('target').addEventListener('input', () => { mark(null); estimate(); });
+
+function videoBps() {
+  const t = parseFloat($('target').value);
+  if (t > 0 && duration > 0) return Math.max(150000, (t * 8e6 * 0.94) / duration - (hasAudio ? AUDIO_BPS : 0));
+  return (parseFloat($('kbps').value) || 1.2) * 1e6;
+}
+function outDims() {
+  const w = parseInt($('width').value, 10);
+  if (!srcW || !w || w >= srcW) return [srcW, srcH];
+  return [w, Math.round(srcH * w / srcW / 2) * 2];
+}
+function estimate() {
+  if (!file) return;
+  $('sizeBefore').textContent = fmt(file.size); $('barBefore').style.width = '100%';
+  const est = duration ? (videoBps() + (hasAudio ? AUDIO_BPS : 0)) * duration / 8 : 0;
+  if (est) { $('sizeAfter').textContent = '≈ ' + fmt(est); $('barAfter').style.width = Math.max(1, Math.min(100, est / file.size * 100)) + '%'; }
+  const [w, h] = outDims(); const f = parseInt($('fps').value, 10) || Math.round(srcFps) || '?';
+  $('outMeta').textContent = duration ? `${w}×${h} · ${f} к/с · ${(videoBps()/1e6).toFixed(1)} Мбит/с` : '';
+}
+
+async function lib() {
+  if (!MB) MB = await import('https://cdn.jsdelivr.net/npm/mediabunny@1.65.2/dist/bundles/mediabunny.min.mjs');
+  return MB;
+}
+
+async function pick(f) {
+  if (!f) return;
+  resetResult();
+  file = f; duration = 0; srcW = srcH = 0; srcFps = 0; hasAudio = false;
+  $('fName').textContent = f.name; $('fName').title = f.name; $('fDims').textContent = '…'; $('fDur').textContent = '…';
+  $('go').disabled = true; note('');
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = URL.createObjectURL(f); $('preview').src = previewUrl; $('drop').classList.add('has');
+  estimate();
+  try {
+    const M = await lib();
+    const input = new M.Input({ source: new M.BlobSource(f), formats: M.ALL_FORMATS });
+    const vt = await input.getPrimaryVideoTrack();
+    if (!vt) throw new Error('в файле нет видео');
+    srcW = vt.displayWidth; srcH = vt.displayHeight;
+    duration = await input.computeDuration();
+    const at = await input.getPrimaryAudioTrack(); hasAudio = !!at; audioCodec = at ? at.codec : null;
+    try { const st = await vt.computePacketStats(120); srcFps = st.averagePacketRate; } catch { srcFps = 0; }
+    $('fDims').textContent = `${srcW}×${srcH} · ${Math.round(srcFps) || '?'} к/с`;
+    $('fDur').textContent = fmtT(duration);
+    estimate(); $('go').disabled = false;
+  } catch (e) { note('Файл не читается: ' + (e && e.message ? e.message : e), true); }
+}
+$('file').addEventListener('change', e => { pick(e.target.files[0]); e.target.value = ''; });
+$('pickBtn').addEventListener('click', () => $('file').click());
+const stage = document.querySelector('.stage');
+['dragenter','dragover'].forEach(t => window.addEventListener(t, e => { e.preventDefault(); $('drop').classList.add('over'); }));
+['dragleave','drop'].forEach(t => window.addEventListener(t, e => { e.preventDefault(); $('drop').classList.remove('over'); }));
+window.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) pick(f); });
+
+function resetResult() { $('done').hidden = true; outBlob = null; }
+
+$('go').addEventListener('click', async () => {
+  if (!file) return;
+  if (!('VideoEncoder' in window)) { note('Браузер не умеет кодировать видео. Открой в свежем Chrome, Edge или Safari.', true); return; }
+  resetResult(); note('');
+  const M = await lib();
+  const [w] = outDims(); const fps = parseInt($('fps').value, 10); const vbps = Math.round(videoBps());
+  const video = { codec: 'avc', forceTranscode: true, quality: new M.Quality({ bitrate: vbps, bitrateMode: 'variable' }), keyFrameInterval: 4 };
+  if (w && w < srcW) video.width = w;
+  if (fps && (!srcFps || fps < srcFps - 0.5)) video.frameRate = fps;
+  const plans = audioCodec === 'aac' ? [{ codec: 'aac' }] : [];
+  plans.push({ codec: 'aac', quality: new M.Quality({ bitrate: AUDIO_BPS }) }, { codec: 'opus', quality: new M.Quality({ bitrate: AUDIO_BPS }) });
+  let output, audioNote = '';
+  try {
+    for (const audio of plans) {
+      const inp = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+      output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new M.BufferTarget() });
+      conversion = await M.Conversion.init({ input: inp, output, video: { ...video }, audio });
+      const lost = hasAudio && conversion.discardedTracks.some(d => d.track.type === 'audio');
+      if (conversion.isValid && !lost) { if (audio.codec === 'opus') audioNote = 'Звук в Opus: QuickTime может не воспроизвести.'; break; }
+      if (audio === plans[plans.length - 1]) {
+        if (!conversion.isValid) throw new Error('Это видео не перекодируется в этом браузере.');
+        audioNote = 'Звук не сохранился в этом браузере.';
+      }
+    }
+  } catch (e) { note(e.message || String(e), true); conversion = null; return; }
+
+  $('go').disabled = true; $('progWrap').hidden = false;
+  $('pfill').style.width = '0%'; $('pPct').textContent = '0%'; $('pTime').textContent = 'подготовка';
+  const t0 = performance.now();
+  conversion.onProgress = p => {
+    const el = (performance.now() - t0) / 1000;
+    $('pfill').style.width = (p * 100).toFixed(1) + '%'; $('pPct').textContent = Math.floor(p * 100) + '%';
+    if (p > 0.02) $('pTime').textContent = `осталось ${fmtT(el / p - el)}`;
+  };
+  try {
+    await conversion.execute();
+    outBlob = new Blob([output.target.buffer], { type: 'video/mp4' });
+    outName = file.name.replace(/\.[^.]+$/, '') + ' (сжатая).mp4';
+    $('resInfo').textContent = `${fmt(outBlob.size)} · в ${Math.max(1, Math.round(file.size / outBlob.size))} раз`;
+    $('sizeAfter').textContent = fmt(outBlob.size); $('barAfter').style.width = Math.max(1, outBlob.size / file.size * 100) + '%';
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(outBlob); $('preview').src = previewUrl;
+    $('done').hidden = false; note(`Готово за ${fmtT((performance.now() - t0) / 1000)}. ${audioNote}`);
+  } catch (e) {
+    if (!(e && /cancel/i.test(e.name + e.message))) note('Сжатие прервалось: ' + (e && e.message ? e.message : e), true);
+  } finally { conversion = null; $('go').disabled = false; $('progWrap').hidden = true; }
+});
+$('cancel').addEventListener('click', async () => { if (conversion) { await conversion.cancel(); note('Отменено.'); } });
+
+let dl = null;
+(async () => { try { dl = await window.claude?.use?.('downloads'); } catch { dl = null; } })();
+$('save').addEventListener('click', async () => {
+  if (!outBlob) return;
+  if (dl) {
+    try { await dl.save({ filename: outName, data: outBlob }); toast('Сохранено'); }
+    catch (e) { const c = e && e.code; toast(c === 'declined' ? 'Отменено' : c === 'rate_limited' ? 'Повтори через пару секунд' : 'Не удалось сохранить'); }
+    return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(outBlob); a.download = outName;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+});
+
+applyPreset('balance');
+}
+</script>
+</body>
+</html>
