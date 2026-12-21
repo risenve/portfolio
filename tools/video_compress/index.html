@@ -122,7 +122,7 @@ button.b:disabled{opacity:.35;cursor:not-allowed}
     </div>
     <div id="done" hidden>
       <div class="r"><span>результат</span><em id="resInfo"></em></div>
-      <div class="r"><span>файл</span><button class="b" id="save">Скачать MP4</button></div>
+      <div class="r" id="saveRow"><span>файл</span><button class="b" id="save">Скачать MP4</button></div>
     </div>
     <div class="meta" id="note"></div>
   </div></div>
@@ -221,10 +221,39 @@ window.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f)
 
 function resetResult() { $('done').hidden = true; outBlob = null; }
 
+const fsPicker = typeof window.showSaveFilePicker === 'function';
+const opfsOk = !!(navigator.storage && navigator.storage.getDirectory && window.FileSystemFileHandle && 'createWritable' in FileSystemFileHandle.prototype);
+let sink = null;
+
+// where the result goes: a file on disk (Chrome/Edge), browser storage (Safari etc.), or memory for small files
+async function openSink(name, est) {
+  if (fsPicker) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'MP4', accept: { 'video/mp4': ['.mp4'] } }] });
+      return { kind: 'disk', handle: h };
+    } catch (e) { if (e && e.name === 'AbortError') return null; }
+  }
+  if (opfsOk) {
+    try {
+      const dir = await navigator.storage.getDirectory();
+      try { await dir.removeEntry('compressed.mp4'); } catch {}
+      const q = await navigator.storage.estimate().catch(() => null);
+      if (!q || !q.quota || q.quota - (q.usage || 0) > est * 1.3) return { kind: 'opfs', handle: await dir.getFileHandle('compressed.mp4', { create: true }) };
+    } catch {}
+  }
+  if (est > 1.5e9) throw new Error('Результат слишком большой для памяти этого браузера. Открой страницу в Chrome или Edge: там файл пишется сразу на диск.');
+  return { kind: 'mem' };
+}
+
 $('go').addEventListener('click', async () => {
   if (!file) return;
   if (!('VideoEncoder' in window)) { note('Браузер не умеет кодировать видео. Открой в свежем Chrome, Edge или Safari.', true); return; }
   resetResult(); note('');
+  outName = file.name.replace(/\.[^.]+$/, '') + ' (сжатая).mp4';
+  const est = duration ? (videoBps() + (hasAudio ? AUDIO_BPS : 0)) * duration / 8 : file.size;
+  try { sink = await openSink(outName, est); } catch (e) { note(e.message, true); return; }
+  if (!sink) return;
+  if (sink.kind === 'disk') outName = sink.handle.name;
   const M = await lib();
   const [w] = outDims(); const fps = parseInt($('fps').value, 10); const vbps = Math.round(videoBps());
   const video = { codec: 'avc', forceTranscode: true, quality: new M.Quality({ bitrate: vbps, bitrateMode: 'variable' }), keyFrameInterval: 4 };
@@ -232,19 +261,25 @@ $('go').addEventListener('click', async () => {
   if (fps && (!srcFps || fps < srcFps - 0.5)) video.frameRate = fps;
   const plans = audioCodec === 'aac' ? [{ codec: 'aac' }] : [];
   plans.push({ codec: 'aac', quality: new M.Quality({ bitrate: AUDIO_BPS }) }, { codec: 'opus', quality: new M.Quality({ bitrate: AUDIO_BPS }) });
-  let output, audioNote = '';
+  const mem = sink.kind === 'mem';
+  const mkOutput = async real => new M.Output({
+    format: new M.Mp4OutputFormat({ fastStart: mem ? 'in-memory' : false }),
+    target: !real ? new M.NullTarget() : mem ? new M.BufferTarget() : new M.StreamTarget(await sink.handle.createWritable(), { chunked: true, chunkSize: 16 * 1024 * 1024 }),
+  });
+  let output, chosen = null, audioNote = '';
   try {
+    // pick the audio plan on a dry run, so the real file is opened only once
     for (const audio of plans) {
-      const inp = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
-      output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new M.BufferTarget() });
-      conversion = await M.Conversion.init({ input: inp, output, video: { ...video }, audio });
-      const lost = hasAudio && conversion.discardedTracks.some(d => d.track.type === 'audio');
-      if (conversion.isValid && !lost) { if (audio.codec === 'opus') audioNote = 'Звук в Opus: QuickTime может не воспроизвести.'; break; }
+      const c = await M.Conversion.init({ input: new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS }), output: await mkOutput(false), video: { ...video }, audio });
+      const lost = hasAudio && c.discardedTracks.some(d => d.track.type === 'audio');
+      if (c.isValid && !lost) { chosen = audio; if (audio.codec === 'opus') audioNote = 'Звук в Opus: QuickTime может не воспроизвести.'; break; }
       if (audio === plans[plans.length - 1]) {
-        if (!conversion.isValid) throw new Error('Это видео не перекодируется в этом браузере.');
-        audioNote = 'Звук не сохранился в этом браузере.';
+        if (!c.isValid) throw new Error('Это видео не перекодируется в этом браузере.');
+        chosen = audio; audioNote = 'Звук не сохранился в этом браузере.';
       }
     }
+    output = await mkOutput(true);
+    conversion = await M.Conversion.init({ input: new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS }), output, video: { ...video }, audio: chosen });
   } catch (e) { note(e.message || String(e), true); conversion = null; return; }
 
   $('go').disabled = true; $('progWrap').hidden = false;
@@ -257,13 +292,13 @@ $('go').addEventListener('click', async () => {
   };
   try {
     await conversion.execute();
-    outBlob = new Blob([output.target.buffer], { type: 'video/mp4' });
-    outName = file.name.replace(/\.[^.]+$/, '') + ' (сжатая).mp4';
+    outBlob = mem ? new Blob([output.target.buffer], { type: 'video/mp4' }) : await sink.handle.getFile();
     $('resInfo').textContent = `${fmt(outBlob.size)} · в ${Math.max(1, Math.round(file.size / outBlob.size))} раз`;
     $('sizeAfter').textContent = fmt(outBlob.size); $('barAfter').style.width = Math.max(1, outBlob.size / file.size * 100) + '%';
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = URL.createObjectURL(outBlob); $('preview').src = previewUrl;
-    $('done').hidden = false; note(`Готово за ${fmtT((performance.now() - t0) / 1000)}. ${audioNote}`);
+    $('done').hidden = false; $('saveRow').hidden = sink.kind === 'disk';
+    note(`Готово за ${fmtT((performance.now() - t0) / 1000)}.` + (sink.kind === 'disk' ? ` Файл сохранён: ${outName}.` : '') + (audioNote ? ' ' + audioNote : ''));
   } catch (e) {
     if (!(e && /cancel/i.test(e.name + e.message))) note('Сжатие прервалось: ' + (e && e.message ? e.message : e), true);
   } finally { conversion = null; $('go').disabled = false; $('progWrap').hidden = true; }
